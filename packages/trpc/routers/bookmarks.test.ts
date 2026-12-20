@@ -13,6 +13,7 @@ import {
   bookmarkAssets,
   bookmarkLinks,
   bookmarks,
+  bookmarkTexts,
   rssFeedImportsTable,
   tagsOnBookmarks,
   users,
@@ -2034,6 +2035,51 @@ describe("Bookmark Routes", () => {
         "Collaborator position",
       );
     });
+  });
+
+  test<CustomTestContext>("paging through bookmarks with the same timestamp returns each once", async ({
+    apiCallers,
+    db,
+  }) => {
+    const api = apiCallers[0].bookmarks;
+    // Seen on PostgreSQL: once the outer query lost its ORDER BY, rows tied on
+    // createdAt came back in join order, so the page cursor landed on an
+    // arbitrary row and the next page repeated or skipped bookmarks.
+    const first = await api.createBookmark({
+      type: BookmarkTypes.TEXT,
+      text: "seed",
+    });
+    const savedAt = new Date("2026-01-01T00:00:00.000Z");
+    const extra = await db
+      .insert(bookmarks)
+      .values(
+        Array.from({ length: 299 }, () => ({
+          userId: first.userId,
+          type: BookmarkTypes.TEXT as const,
+          createdAt: savedAt,
+        })),
+      )
+      .returning({ id: bookmarks.id });
+    await db
+      .insert(bookmarkTexts)
+      .values(extra.map((b) => ({ id: b.id, text: "t" })));
+    await db
+      .update(bookmarks)
+      .set({ createdAt: savedAt })
+      .where(eq(bookmarks.id, first.id));
+
+    for (const sortOrder of ["desc", "asc"] as const) {
+      const seen: string[] = [];
+      let cursor = undefined;
+      do {
+        const page: Awaited<ReturnType<typeof api.getBookmarks>> =
+          await api.getBookmarks({ limit: 20, cursor, sortOrder });
+        seen.push(...page.bookmarks.map((b) => b.id));
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      expect(seen).toHaveLength(300);
+      expect(new Set(seen).size).toBe(300);
+    }
   });
 
   describe("checkUrl", () => {

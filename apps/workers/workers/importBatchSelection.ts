@@ -26,20 +26,38 @@ export async function selectNextImportBatch(
   db: DB,
   limit: number,
 ): Promise<string[]> {
-  // The oldest `limit` pending items of a session, correlated on the outer
-  // session row. Aliased so it doesn't bind to the outer staging table.
-  const oldest = aliasTable(importStagingBookmarks, "oldest");
-  const oldestPendingOfSession = db
-    .select({ id: oldest.id })
-    .from(oldest)
-    .where(
-      and(
-        eq(oldest.importSessionId, importSessions.id),
-        eq(oldest.status, "pending"),
+  // Fork: upstream picks each session's oldest items with a correlated
+  // `id IN (SELECT ... LIMIT n)` inside the join. PostgreSQL before 17 runs
+  // that subquery once per (session, staged row) pair, which took ~2s a batch
+  // with 60k staged rows on PostgreSQL 14. Fetching the candidates per session
+  // first keeps every query on the index, on both dialects.
+  const activeSessions = await db
+    .select({ id: importSessions.id })
+    .from(importSessions)
+    .where(inArray(importSessions.status, ["pending", "running"]));
+  if (activeSessions.length === 0) {
+    return [];
+  }
+  const candidateIds = (
+    await Promise.all(
+      activeSessions.map((session) =>
+        db
+          .select({ id: importStagingBookmarks.id })
+          .from(importStagingBookmarks)
+          .where(
+            and(
+              eq(importStagingBookmarks.importSessionId, session.id),
+              eq(importStagingBookmarks.status, "pending"),
+            ),
+          )
+          .orderBy(importStagingBookmarks.createdAt)
+          .limit(limit),
       ),
     )
-    .orderBy(oldest.createdAt)
-    .limit(limit);
+  ).flatMap((rows) => rows.map((r) => r.id));
+  if (candidateIds.length === 0) {
+    return [];
+  }
 
   // When the user was last served, across all of their sessions. This can't
   // be taken from the candidate rows below: a session drops out of those as
@@ -69,7 +87,10 @@ export async function selectNextImportBatch(
     .from(importSessions)
     .innerJoin(
       importStagingBookmarks,
-      inArray(importStagingBookmarks.id, oldestPendingOfSession),
+      and(
+        eq(importStagingBookmarks.importSessionId, importSessions.id),
+        inArray(importStagingBookmarks.id, candidateIds),
+      ),
     )
     .where(inArray(importSessions.status, ["pending", "running"]))
     .as("ranked");

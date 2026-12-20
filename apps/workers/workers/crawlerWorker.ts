@@ -800,14 +800,18 @@ const crawlAndParseUrl = traced(
     // both cases discard browser captures (screenshot, PDF, full-page archive)
     // and avoid clearing existing metadata. When no site adapter supplied real
     // content via API, also discard the challenge page's metadata and text.
+    // An archive the user uploaded (e.g. SingleFile) is what they saw, not a
+    // response a bot wall could have sent us, so it is never "blocked". The
+    // body markers would otherwise discard a real page that merely quotes one.
     const renderIsChallengePage =
-      isLikelyChallengePage({
+      !precrawledArchiveAssetId &&
+      (isLikelyChallengePage({
         title: renderMeta.title,
         htmlContent,
       }) ||
-      isLikelyChallengePage({
-        title: extractHtmlTitle(htmlContent),
-      });
+        isLikelyChallengePage({
+          title: extractHtmlTitle(htmlContent),
+        }));
     const renderBlocked =
       shouldRetryCrawlStatusCode(statusCode) || renderIsChallengePage;
     const discardBlockedContent = renderBlocked && !contentProvidedByAdapter;

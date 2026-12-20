@@ -651,7 +651,14 @@ export class Bookmark extends BareBookmark {
       .from(sq)
       .leftJoin(bookmarkLinks, eq(bookmarkLinks.id, sq.id))
       .leftJoin(bookmarkTexts, eq(bookmarkTexts.id, sq.id))
-      .leftJoin(bookmarkAssets, eq(bookmarkAssets.id, sq.id));
+      .leftJoin(bookmarkAssets, eq(bookmarkAssets.id, sq.id))
+      // The CTE's ORDER BY doesn't carry through the joins: SQLite happens to
+      // keep it, PostgreSQL doesn't. The cursor comes from the last row, so the
+      // order has to be explicit here too.
+      .orderBy(
+        input.sortOrder === "asc" ? asc(sq.createdAt) : desc(sq.createdAt),
+        desc(sq.id),
+      );
 
     const bookmarkIds = results.map((r) => r.bookmarksSq.id);
     const [tagRows, assetRows] =
@@ -838,7 +845,9 @@ export class Bookmark extends BareBookmark {
     }
 
     bookmarksArr.sort((a, b) => {
-      if (a.createdAt != b.createdAt) {
+      // Compare the times: `!=` on two Date objects is always true, which
+      // made the id tie-break unreachable.
+      if (a.createdAt.getTime() !== b.createdAt.getTime()) {
         return input.sortOrder === "asc"
           ? a.createdAt.getTime() - b.createdAt.getTime()
           : b.createdAt.getTime() - a.createdAt.getTime();
