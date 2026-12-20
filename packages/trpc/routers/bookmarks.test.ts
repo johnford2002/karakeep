@@ -215,6 +215,11 @@ describe("Bookmark Routes", () => {
     // It should exist
     await api.getBookmark({ bookmarkId: bookmark.id });
 
+    const { searchIndexingEnqueue: searchEnqueue, embeddingsEnqueue } =
+      getTestQueueMocks();
+    searchEnqueue.mockClear();
+    embeddingsEnqueue.mockClear();
+
     // Delete it
     await api.deleteBookmark({ bookmarkId: bookmark.id });
 
@@ -222,6 +227,16 @@ describe("Bookmark Routes", () => {
     await expect(() =>
       api.getBookmark({ bookmarkId: bookmark.id }),
     ).rejects.toThrow(/Bookmark not found/);
+
+    // The delete jobs carry the owner, so that per-user indexes can route
+    // them.
+    const { id: userId } = await apiCallers[0].users.whoami();
+    const expectedJob = { bookmarkId: bookmark.id, type: "delete", userId };
+    expect(searchEnqueue).toHaveBeenCalledWith(expectedJob, expect.anything());
+    expect(embeddingsEnqueue).toHaveBeenCalledWith(
+      expectedJob,
+      expect.anything(),
+    );
   });
 
   test<CustomTestContext>("update bookmark", async ({ apiCallers }) => {
@@ -732,7 +747,7 @@ describe("Bookmark Routes", () => {
       type: BookmarkTypes.TEXT,
     });
 
-    await api.updateBookmarkText({
+    await api.updateBookmark({
       bookmarkId: createdBookmark.id,
       text: "WORLD HELLO",
     });
@@ -2065,6 +2080,23 @@ describe("Bookmark Routes", () => {
       const result = await api.checkUrl({
         url: "https://example.com/CasePath",
       });
+      expect(result.bookmarkId).toEqual(bookmark.id);
+    });
+
+    test<CustomTestContext>("matches a stored root URL that has a hash", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0].bookmarks;
+      // Upstream prefilters with `url >= input AND url < input+1`. Under a
+      // linguistic collation like en_US.utf8 punctuation barely counts, so
+      // ".com/#about" sorts after ".com0" and the row is dropped. Guards
+      // against a future sync bringing that range back.
+      const bookmark = await api.createBookmark({
+        url: "https://example.com/#about",
+        type: BookmarkTypes.LINK,
+      });
+
+      const result = await api.checkUrl({ url: "https://example.com/" });
       expect(result.bookmarkId).toEqual(bookmark.id);
     });
 

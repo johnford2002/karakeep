@@ -1110,9 +1110,10 @@ export const importStagingBookmarks = pgTable(
     completedAt: timestamp("completedAt", { withTimezone: true }),
   },
   (isb) => [
-    index("importStaging_session_status_idx").on(
+    index("importStaging_session_status_createdAt_idx").on(
       isb.importSessionId,
       isb.status,
+      isb.createdAt,
     ),
     index("importStaging_completedAt_idx").on(isb.completedAt),
     index("importStaging_resultBookmarkId_idx").on(isb.resultBookmarkId),

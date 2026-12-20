@@ -688,6 +688,8 @@ describe("rate limiting", () => {
     expect((await attempt(10)).status).toBe(429);
   });
 
+  // 51 sign-ins, each hashing a password, can outlast the default 5s timeout on
+  // slow CI runners.
   test("limits login attempts per email across client IPs", async () => {
     const { call } = await setupWithRateLimits();
     const attempt = (i: number) =>
@@ -703,7 +705,7 @@ describe("rate limiting", () => {
       expect((await attempt(i)).status).toBe(401);
     }
     expect((await attempt(50)).status).toBe(429);
-  });
+  }, 30000);
 
   test("limits password reset requests per email, even without an IP", async () => {
     const { call } = await setupWithRateLimits();

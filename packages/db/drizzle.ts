@@ -88,7 +88,9 @@ async function createSqliteDB() {
   });
   _rawClient = sqlite;
 
-  instrumentSqliteDatabase(sqlite);
+  if (serverConfig.tracing.enabled) {
+    instrumentSqliteDatabase(sqlite);
+  }
 
   return drizzle(sqlite, {
     schema: { ...sqliteSchema, ...relations },
