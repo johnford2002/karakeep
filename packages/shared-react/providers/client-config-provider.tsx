@@ -26,6 +26,7 @@ export const DEFAULT_CLIENT_CONFIG: ZClientConfig = {
   },
   search: {
     semanticSearchEnabled: false,
+    warmOnFocus: false,
   },
   stripe: {
     isConfigured: false,

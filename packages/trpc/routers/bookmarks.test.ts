@@ -13,6 +13,7 @@ import {
   bookmarkAssets,
   bookmarkLinks,
   bookmarks,
+  bookmarkTexts,
   rssFeedImportsTable,
   tagsOnBookmarks,
   users,
@@ -215,6 +216,11 @@ describe("Bookmark Routes", () => {
     // It should exist
     await api.getBookmark({ bookmarkId: bookmark.id });
 
+    const { searchIndexingEnqueue: searchEnqueue, embeddingsEnqueue } =
+      getTestQueueMocks();
+    searchEnqueue.mockClear();
+    embeddingsEnqueue.mockClear();
+
     // Delete it
     await api.deleteBookmark({ bookmarkId: bookmark.id });
 
@@ -222,6 +228,16 @@ describe("Bookmark Routes", () => {
     await expect(() =>
       api.getBookmark({ bookmarkId: bookmark.id }),
     ).rejects.toThrow(/Bookmark not found/);
+
+    // The delete jobs carry the owner, so that per-user indexes can route
+    // them.
+    const { id: userId } = await apiCallers[0].users.whoami();
+    const expectedJob = { bookmarkId: bookmark.id, type: "delete", userId };
+    expect(searchEnqueue).toHaveBeenCalledWith(expectedJob, expect.anything());
+    expect(embeddingsEnqueue).toHaveBeenCalledWith(
+      expectedJob,
+      expect.anything(),
+    );
   });
 
   test<CustomTestContext>("update bookmark", async ({ apiCallers }) => {
@@ -732,7 +748,7 @@ describe("Bookmark Routes", () => {
       type: BookmarkTypes.TEXT,
     });
 
-    await api.updateBookmarkText({
+    await api.updateBookmark({
       bookmarkId: createdBookmark.id,
       text: "WORLD HELLO",
     });
@@ -2021,6 +2037,51 @@ describe("Bookmark Routes", () => {
     });
   });
 
+  test<CustomTestContext>("paging through bookmarks with the same timestamp returns each once", async ({
+    apiCallers,
+    db,
+  }) => {
+    const api = apiCallers[0].bookmarks;
+    // Seen on PostgreSQL: once the outer query lost its ORDER BY, rows tied on
+    // createdAt came back in join order, so the page cursor landed on an
+    // arbitrary row and the next page repeated or skipped bookmarks.
+    const first = await api.createBookmark({
+      type: BookmarkTypes.TEXT,
+      text: "seed",
+    });
+    const savedAt = new Date("2026-01-01T00:00:00.000Z");
+    const extra = await db
+      .insert(bookmarks)
+      .values(
+        Array.from({ length: 299 }, () => ({
+          userId: first.userId,
+          type: BookmarkTypes.TEXT as const,
+          createdAt: savedAt,
+        })),
+      )
+      .returning({ id: bookmarks.id });
+    await db
+      .insert(bookmarkTexts)
+      .values(extra.map((b) => ({ id: b.id, text: "t" })));
+    await db
+      .update(bookmarks)
+      .set({ createdAt: savedAt })
+      .where(eq(bookmarks.id, first.id));
+
+    for (const sortOrder of ["desc", "asc"] as const) {
+      const seen: string[] = [];
+      let cursor = undefined;
+      do {
+        const page: Awaited<ReturnType<typeof api.getBookmarks>> =
+          await api.getBookmarks({ limit: 20, cursor, sortOrder });
+        seen.push(...page.bookmarks.map((b) => b.id));
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      expect(seen).toHaveLength(300);
+      expect(new Set(seen).size).toBe(300);
+    }
+  });
+
   describe("checkUrl", () => {
     test<CustomTestContext>("returns null for non-existent URL", async ({
       apiCallers,
@@ -2065,6 +2126,23 @@ describe("Bookmark Routes", () => {
       const result = await api.checkUrl({
         url: "https://example.com/CasePath",
       });
+      expect(result.bookmarkId).toEqual(bookmark.id);
+    });
+
+    test<CustomTestContext>("matches a stored root URL that has a hash", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0].bookmarks;
+      // Upstream prefilters with `url >= input AND url < input+1`. Under a
+      // linguistic collation like en_US.utf8 punctuation barely counts, so
+      // ".com/#about" sorts after ".com0" and the row is dropped. Guards
+      // against a future sync bringing that range back.
+      const bookmark = await api.createBookmark({
+        url: "https://example.com/#about",
+        type: BookmarkTypes.LINK,
+      });
+
+      const result = await api.checkUrl({ url: "https://example.com/" });
       expect(result.bookmarkId).toEqual(bookmark.id);
     });
 

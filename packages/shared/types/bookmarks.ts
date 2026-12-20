@@ -5,6 +5,8 @@ import { zCursorV2 } from "./pagination";
 import { zAttachedByEnumSchema, zBookmarkTagSchema } from "./tags";
 
 export const MAX_BOOKMARK_TITLE_LENGTH = 1000;
+export const MAX_BOOKMARK_TEXT_LENGTH = 100_000;
+export const MAX_BOOKMARK_NOTE_LENGTH = 50_000;
 export const DEFAULT_READABLE_CONTENT_MAX_CHARS = 12_000;
 export const MAX_READABLE_CONTENT_MAX_CHARS = 50_000;
 
@@ -250,7 +252,7 @@ export const zNewBookmarkRequestSchema = z.intersection(
     title: z.string().max(MAX_BOOKMARK_TITLE_LENGTH).nullish(),
     archived: z.boolean().optional(),
     favourited: z.boolean().optional(),
-    note: z.string().optional(),
+    note: z.string().max(MAX_BOOKMARK_NOTE_LENGTH).optional(),
     summary: z.string().optional(),
     createdAt: z.coerce
       .date()
@@ -271,7 +273,7 @@ export const zNewBookmarkRequestSchema = z.intersection(
     }),
     z.object({
       type: z.literal(BookmarkTypes.TEXT),
-      text: z.string(),
+      text: z.string().max(MAX_BOOKMARK_TEXT_LENGTH),
       sourceUrl: z.string().optional(),
     }),
     z.object({
@@ -323,7 +325,7 @@ export const zUpdateBookmarksRequestSchema = z.object({
   // already-crawled link with no video enqueues a video download.
   captureVideo: z.boolean().nullish(),
   summary: z.string().nullish(),
-  note: z.string().optional(),
+  note: z.string().max(MAX_BOOKMARK_NOTE_LENGTH).optional(),
   title: z.string().max(MAX_BOOKMARK_TITLE_LENGTH).nullish(),
   createdAt: z.coerce
     .date()
@@ -338,7 +340,7 @@ export const zUpdateBookmarksRequestSchema = z.object({
   dateModified: z.coerce.date().nullish(),
 
   // Text specific fields (optional)
-  text: z.string().nullish(),
+  text: z.string().max(MAX_BOOKMARK_TEXT_LENGTH).nullish(),
 
   // Asset specific fields (optional)
   assetContent: z.string().nullish(),

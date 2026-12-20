@@ -13,11 +13,7 @@ import {
 import { z } from "zod";
 
 import type { ZAttachedByEnum } from "@karakeep/shared/types/tags";
-import {
-  isUniqueConstraintError,
-  likeIgnoringCase,
-  withTransaction,
-} from "@karakeep/db";
+import { ciLike, isUniqueConstraintError, withTransaction } from "@karakeep/db";
 import { bookmarkTags, tagsOnBookmarks } from "@karakeep/db/schema";
 import { triggerSearchReindex } from "@karakeep/shared-server";
 import {
@@ -101,12 +97,14 @@ export class Tag {
 
     const countAi = sql<number>`
       SUM(CASE WHEN ${tagsOnBookmarks.attachedBy} = 'ai' THEN 1 ELSE 0 END)
-    `;
+    `.mapWith(Number);
     const countHuman = sql<number>`
       SUM(CASE WHEN ${tagsOnBookmarks.attachedBy} = 'human' THEN 1 ELSE 0 END)
-    `;
+    `.mapWith(Number);
     // Count only matched right rows; will be 0 when there are none
-    const countAny = sql<number>`COUNT(${tagsOnBookmarks.tagId})`;
+    const countAny = sql<number>`COUNT(${tagsOnBookmarks.tagId})`.mapWith(
+      Number,
+    );
     let qSql = ctx.db
       .select({
         id: bookmarkTags.id,
@@ -125,7 +123,7 @@ export class Tag {
           // case-sensitive on PostgreSQL only. A leading-wildcard LIKE cannot
           // use an index either way, so lower() costs nothing here.
           opts.nameContains
-            ? likeIgnoringCase(bookmarkTags.name, `%${opts.nameContains}%`)
+            ? ciLike(bookmarkTags.name, `%${opts.nameContains}%`)
             : undefined,
           opts.ids && opts.ids.length > 0
             ? inArray(bookmarkTags.id, opts.ids)
@@ -135,15 +133,13 @@ export class Tag {
       .groupBy(bookmarkTags.id, bookmarkTags.name)
       .orderBy(
         ...switchCase(sortBy, {
-          // lower() rather than COLLATE NOCASE, which PostgreSQL doesn't have.
-          // Same order: NOCASE only folds ASCII, as SQLite's lower() does.
           name: [asc(sql`lower(${bookmarkTags.name})`)],
           usage: [desc(sql`count`)],
           relevance: [
             desc(sql<number>`
             CASE
               WHEN lower(${opts.nameContains ?? ""}) = lower(${bookmarkTags.name}) THEN 2
-              WHEN ${likeIgnoringCase(bookmarkTags.name, opts.nameContains ? opts.nameContains + "%" : "")} THEN 1
+              WHEN ${ciLike(bookmarkTags.name, opts.nameContains ? opts.nameContains + "%" : "")} THEN 1
               ELSE 0
             END`),
             asc(sql<number>`length(${bookmarkTags.name})`),
@@ -203,8 +199,9 @@ export class Tag {
               .where(eq(tagsOnBookmarks.tagId, bookmarkTags.id)),
           ),
         ),
-      );
-    return res.changes;
+      )
+      .returning({ id: bookmarkTags.id });
+    return res.length;
   }
 
   static async merge(
@@ -325,9 +322,10 @@ export class Tag {
           eq(bookmarkTags.id, this.tag.id),
           eq(bookmarkTags.userId, this.ctx.user.id),
         ),
-      );
+      )
+      .returning({ id: bookmarkTags.id });
 
-    if (res.changes === 0) {
+    if (res.length === 0) {
       throw new TRPCError({ code: "NOT_FOUND" });
     }
 

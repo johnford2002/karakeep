@@ -6,9 +6,9 @@ import { z } from "zod";
 
 import {
   isUniqueConstraintError,
-  jsonTextMentions,
   KarakeepDBTransaction,
   serializeOn,
+  sqlFalse,
   withTransaction,
 } from "@karakeep/db";
 import {
@@ -575,14 +575,7 @@ export abstract class List {
         event: ruleEngineRulesTable.event,
       })
       .from(ruleEngineRulesTable)
-      .where(
-        and(
-          eq(ruleEngineRulesTable.userId, this.ctx.user.id),
-          // Portable prefilter; the loop below parses and validates each row
-          // and is what actually decides whether a rule references this list.
-          jsonTextMentions(ruleEngineRulesTable.event, this.list.id),
-        ),
-      );
+      .where(eq(ruleEngineRulesTable.userId, this.ctx.user.id));
     const rulesToDelete: string[] = [];
     const rulesToUpdate: { id: string; event: string }[] = [];
 
@@ -611,8 +604,6 @@ export abstract class List {
           (id: string) => id !== this.list.id,
         );
         if (filtered.length === ruleEventData.listIds.length) {
-          // The prefilter is a substring match, so a rule can come back having
-          // mentioned this id somewhere other than listIds. Nothing to do.
           continue;
         }
         if (filtered.length === 0) {
@@ -657,8 +648,9 @@ export abstract class List {
             eq(bookmarkLists.id, this.list.id),
             eq(bookmarkLists.userId, this.ctx.user.id),
           ),
-        );
-      if (res.changes == 0) {
+        )
+        .returning({ id: bookmarkLists.id });
+      if (res.length === 0) {
         throw new TRPCError({ code: "NOT_FOUND" });
       }
       await this.cleanupRulesAfterListDeletion(tx);
@@ -844,9 +836,10 @@ export abstract class List {
           eq(listCollaborators.listId, this.list.id),
           eq(listCollaborators.userId, userId),
         ),
-      );
+      )
+      .returning({ id: listCollaborators.id });
 
-    if (result.changes === 0) {
+    if (result.length === 0) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: "Collaborator not found",
@@ -875,9 +868,10 @@ export abstract class List {
           eq(listCollaborators.listId, this.list.id),
           eq(listCollaborators.userId, this.ctx.user.id),
         ),
-      );
+      )
+      .returning({ id: listCollaborators.id });
 
-    if (result.changes === 0) {
+    if (result.length === 0) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: "Collaborator not found",
@@ -902,9 +896,10 @@ export abstract class List {
           eq(listCollaborators.listId, this.list.id),
           eq(listCollaborators.userId, userId),
         ),
-      );
+      )
+      .returning({ id: listCollaborators.id });
 
-    if (result.changes === 0) {
+    if (result.length === 0) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: "Collaborator not found",
@@ -1133,11 +1128,11 @@ export class SmartList extends List {
     visitedListIds = new Set<string>(),
   ): Promise<SQL> {
     if (visitedListIds.size >= SmartList.MAX_VISITED_LISTS) {
-      return sql`false`;
+      return sqlFalse();
     }
 
     if (visitedListIds.has(this.list.id)) {
-      return sql`false`;
+      return sqlFalse();
     }
 
     const newVisitedListIds = new Set(visitedListIds);
@@ -1145,7 +1140,7 @@ export class SmartList extends List {
 
     const parsedQuery = this.getParsedQuery();
     if (!parsedQuery.matcher) {
-      return sql`false`;
+      return sqlFalse();
     }
     return await getBookmarksConditionFromMatcher(
       this.ctx,
@@ -1295,8 +1290,9 @@ export class ManualList extends List {
           eq(bookmarksInLists.listId, this.list.id),
           eq(bookmarksInLists.bookmarkId, bookmarkId),
         ),
-      );
-    if (deleted.changes == 0) {
+      )
+      .returning({ bookmarkId: bookmarksInLists.bookmarkId });
+    if (deleted.length === 0) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: `Bookmark ${bookmarkId} is already not in list ${this.list.id}`,

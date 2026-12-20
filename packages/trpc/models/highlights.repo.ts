@@ -3,7 +3,7 @@ import { and, desc, eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { DB } from "@karakeep/db";
-import { likeIgnoringCase } from "@karakeep/db";
+import { ciLike } from "@karakeep/db";
 import {
   bookmarkAssets,
   bookmarkLinks,
@@ -99,8 +99,8 @@ export class HighlightsRepo {
         // PostgreSQL's does not, so searching "react" found "React" on SQLite
         // and missed it on PostgreSQL.
         or(
-          likeIgnoringCase(highlights.text, searchPattern),
-          likeIgnoringCase(highlights.note, searchPattern),
+          ciLike(highlights.text, searchPattern),
+          ciLike(highlights.note, searchPattern),
         ),
       ),
       cursor,

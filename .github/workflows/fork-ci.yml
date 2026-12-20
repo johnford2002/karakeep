@@ -177,6 +177,12 @@ jobs:
         working-directory: packages/trpc
         run: pnpm test
 
+      # The worker suites that query the database directly. The rest of the
+      # workers tests don't touch it and run once, in the tests job.
+      - name: Workers DB Tests
+        working-directory: apps/workers
+        run: pnpm test importBatchSelection purgeBookmarksOverQuota
+
   open-api-spec:
     runs-on: ubuntu-latest
     steps:
